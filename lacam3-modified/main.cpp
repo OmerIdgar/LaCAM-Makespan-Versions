@@ -1,0 +1,212 @@
+#include <argparse/argparse.hpp>
+#include <iostream>
+#include <lacam.hpp>
+
+int main(int argc, char *argv[])
+{
+  // arguments parser
+  argparse::ArgumentParser program("lacam3", "0.1.0");
+  program.add_argument("-m", "--map").help("map file").required();
+  program.add_argument("-i", "--scen")
+      .help("scenario file")
+      .default_value(std::string(""));
+  program.add_argument("-N", "--num").help("number of agents").required();
+  program.add_argument("-s", "--seed")
+      .help("seed")
+      .default_value(std::string("0"));
+  program.add_argument("-v", "--verbose")
+      .help("verbose")
+      .default_value(std::string("0"));
+  program.add_argument("-t", "--time_limit_sec")
+      .help("time limit sec")
+      .default_value(std::string("3"));
+  program.add_argument("-o", "--output")
+      .help("output file")
+      .default_value(std::string("./build/result.txt"));
+  program.add_argument("-l", "--log_short")
+      .default_value(false)
+      .implicit_value(true);
+  program.add_argument("-O", "--objective")
+      .help("1: makespan, 2: sum_of_costs")
+      .default_value(std::string("2"))
+      .action([](const std::string &value) {
+        static const std::vector<std::string> C = {"1", "2"};
+        if (std::find(C.begin(), C.end(), value) != C.end()) return value;
+        return std::string("2");
+      });
+
+  // solver parameters
+  program.add_argument("--no-all")
+      .help("turn off all options, i.e., vanilla LaCAM")
+      .default_value(false)
+      .implicit_value(true);
+  program.add_argument("--no-star")
+      .help("turn off the anytime part, i.e., usual LaCAM")
+      .default_value(false)
+      .implicit_value(true);
+  program.add_argument("--random-insert-prob1")
+      .help("probability of inserting the start node")
+      .default_value(std::string("0.001"));
+  program.add_argument("--random-insert-prob2")
+      .help("probability of inserting a node after finding the goal")
+      .default_value(std::string("0.01"));
+  program.add_argument("--random-insert-init-node")
+      .help("insert start node instead of random ones")
+      .default_value(false)
+      .implicit_value(true);
+  program.add_argument("--no-swap")
+      .help("turn off swap operation in PIBT")
+      .default_value(false)
+      .implicit_value(true);
+  program.add_argument("--no-multi-thread")
+      .help("turn off multi-threading")
+      .default_value(false)
+      .implicit_value(true);
+  program.add_argument("--pibt-num")
+      .help("used in Monte-Carlo configuration generation")
+      .default_value(std::string("10"));
+  program.add_argument("--no-scatter")
+      .help("turn off SUO")
+      .default_value(false)
+      .implicit_value(true);
+  program.add_argument("--scatter-margin")
+      .help("allowing non-shortest paths in SUO")
+      .default_value(std::string("10"));
+  program.add_argument("--no-refiner")
+      .help("turn off iterative refinement")
+      .default_value(false)
+      .implicit_value(true);
+  program.add_argument("--refiner-num")
+      .help("specify the number of refiners")
+      .default_value(std::string("4"));
+  program.add_argument("--recursive-rate")
+      .help("specify the rate of the recursive call of LaCAM")
+      .default_value(std::string("0.2"));
+  program.add_argument("--recursive-time-limit")
+      .help("time limit (sec) of the recursive call")
+      .default_value(std::string("1"));
+  program.add_argument("--checkpoints-duration")
+      .help("for recording")
+      .default_value(std::string("5"));
+  // New argument to choose search strategy.
+  program.add_argument("--search-strategy")
+      .help("Search strategy: DFS or ID")
+      .default_value(std::string("DFS"));
+
+  try {
+    program.parse_known_args(argc, argv);
+  } catch (const std::runtime_error &err) {
+    std::cerr << err.what() << std::endl;
+    std::cerr << program;
+    std::exit(1);
+  }
+
+  // setup instance
+  const auto verbose = std::stoi(program.get<std::string>("verbose"));
+  const auto time_limit_sec =
+      std::stof(program.get<std::string>("time_limit_sec"));
+  const auto scen_name = program.get<std::string>("scen");
+  const auto seed = std::stoi(program.get<std::string>("seed"));
+  const auto map_name = program.get<std::string>("map");
+  const auto output_name = program.get<std::string>("output");
+  const auto log_short = program.get<bool>("log_short");
+  const auto N = std::stoi(program.get<std::string>("num"));
+  const auto ins = scen_name.size() > 0 ? Instance(scen_name, map_name, N)
+                                        : Instance(map_name, N, seed);
+  const auto objective =
+      static_cast<Objective>(std::stoi(program.get<std::string>("objective")));
+  if (!ins.is_valid(1)) return 1;
+
+  // solver parameters
+  const auto flg_no_all = program.get<bool>("no-all");
+  Planner::FLG_SWAP = !program.get<bool>("no-swap") && !flg_no_all;
+  Planner::FLG_STAR = !program.get<bool>("no-star") && !flg_no_all;
+  Planner::FLG_MULTI_THREAD =
+      !program.get<bool>("no-multi-thread") && !flg_no_all;
+  Planner::PIBT_NUM =
+      flg_no_all ? 1 : std::stoi(program.get<std::string>("pibt-num"));
+  Planner::FLG_REFINER = !program.get<bool>("no-refiner") && !flg_no_all;
+  Planner::REFINER_NUM = std::stoi(program.get<std::string>("refiner-num"));
+  Planner::FLG_SCATTER = !program.get<bool>("no-scatter") && !flg_no_all;
+  Planner::SCATTER_MARGIN =
+      std::stoi(program.get<std::string>("scatter-margin"));
+  Planner::RANDOM_INSERT_PROB1 =
+      flg_no_all ? 0
+                 : std::stof(program.get<std::string>("random-insert-prob1"));
+  Planner::RANDOM_INSERT_PROB2 =
+      flg_no_all ? 0
+                 : std::stof(program.get<std::string>("random-insert-prob2"));
+  Planner::FLG_RANDOM_INSERT_INIT_NODE =
+      program.get<bool>("random-insert-init-node") && !flg_no_all;
+  Planner::RECURSIVE_RATE =
+      flg_no_all ? 0 : std::stof(program.get<std::string>("recursive-rate"));
+  Planner::RECURSIVE_TIME_LIMIT =
+      flg_no_all
+          ? 0
+          : std::stof(program.get<std::string>("recursive-time-limit")) * 1000;
+  Planner::CHECKPOINTS_DURATION =
+      std::stof(program.get<std::string>("checkpoints-duration")) * 1000;
+
+  // read the new search strategy parameter
+  const auto search_strategy = program.get<std::string>("search-strategy");
+  if (search_strategy != "DFS" && search_strategy != "ID") {
+    std::cerr << "Error: Invalid search strategy '" << search_strategy
+              << "'.\n";
+    std::cerr << "Valid options are: DFS, ID.\n";
+    std::exit(1);
+  }
+
+  // solve
+  const auto deadline = Deadline(time_limit_sec * 1000);
+  Solution solution;
+  Planner *planner = nullptr;  // Declare a pointer to Planner
+  auto iteration = 0;
+  std::vector<int> bounds;  // Create a vector to store the bounds
+
+  if (search_strategy == "ID") {
+    const auto heuristic = new Heuristic(&ins, new DistTable(ins), objective);
+    const auto starts = ins.starts;
+    auto bound = heuristic->get(starts);
+    while (!is_expired(&deadline)) {
+      iteration++;
+      info(2, verbose, "\n===== Iteration ", iteration, " =====");
+      info(2, verbose, "Current Bound: ", bound);
+      auto min_next_bound = INT_MAX;
+      //   Planner::MSG = "";
+      planner = new Planner(&ins, bound, verbose - 1, &deadline, objective,
+                            seed, 0, nullptr, &min_next_bound);
+      solution = planner->solve();
+      if (solution.empty()) {
+        bound = min_next_bound;
+        bounds.push_back(bound);  // Save the current bound to the array
+        continue;
+      }
+      break;
+    }
+  } else {
+    planner = new Planner(&ins, INT_MAX, verbose - 1, &deadline, objective,
+                          seed, 0, nullptr);
+    solution = planner->solve();
+  }
+
+  std::string more_msg = "";
+  more_msg += "id_iterations=" + std::to_string(iteration);
+
+  const auto comp_time_ms = deadline.elapsed_ms();
+
+  // failure
+  if (solution.empty()) info(1, verbose, &deadline, "failed to solve");
+
+  // check feasibility
+  if (!is_feasible_solution(ins, solution, verbose)) {
+    info(0, verbose, &deadline, "invalid solution");
+    return 1;
+  }
+
+  // post processing
+  print_stats(verbose, &deadline, ins, solution, comp_time_ms);
+  make_log(ins, solution, output_name, comp_time_ms, map_name, seed, log_short,
+           more_msg);
+  delete planner;
+  return 0;
+}
